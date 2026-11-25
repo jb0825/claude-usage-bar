@@ -365,6 +365,15 @@ struct AppCoordinatorTests {
         #expect(harness.delays.activeDelays.isEmpty)
     }
 
+    @Test func expiredCredentialsAreReportedAndRetriedOnce() async {
+        let harness = Harness(results: [.failure(.credentials(.expired))])
+
+        await harness.startAndWait()
+
+        #expect(harness.store.failure == .tokenExpired)
+        #expect(harness.delays.activeDelays == [60])
+    }
+
     @Test func authenticationErrorIsReportedSeparately() async {
         let harness = Harness(results: [.failure(.unauthorized)])
 

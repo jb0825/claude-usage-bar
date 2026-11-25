@@ -177,6 +177,36 @@ struct CoordinatorDebounceTests {
         #expect(scheduler.didFinish(.cancelled, at: date(2)) == nil)
     }
 
+    @Test func expiredCredentialsRetryOnlyOnce() {
+        var scheduler = RefreshScheduler()
+        scheduler.didStart(at: start)
+
+        #expect(scheduler.didFinish(.credentialsExpired, at: start) == date(60))
+
+        scheduler.didStart(at: date(60))
+        #expect(scheduler.didFinish(.credentialsExpired, at: date(60)) == nil)
+    }
+
+    @Test func expiredCredentialsRetryIsRestoredAfterSuccess() {
+        var scheduler = RefreshScheduler()
+        scheduler.didStart(at: start)
+        _ = scheduler.didFinish(.credentialsExpired, at: start)
+        scheduler.didStart(at: date(60))
+        _ = scheduler.didFinish(.success, at: date(60))
+
+        scheduler.didStart(at: date(400))
+        #expect(scheduler.didFinish(.credentialsExpired, at: date(400)) == date(460))
+    }
+
+    @Test func expiredCredentialsDoNotBackOffManualOrWake() {
+        var scheduler = RefreshScheduler()
+        scheduler.didStart(at: start)
+        _ = scheduler.didFinish(.credentialsExpired, at: start)
+
+        #expect(scheduler.request(.wake, now: date(1)) == .startNow)
+        #expect(scheduler.request(.manual, now: date(1)) == .startNow)
+    }
+
     @Test(arguments: [
         (UsageError.network, RefreshOutcome.retryable(retryAfter: nil)),
         (.httpStatus(429, retryAfter: 30), .retryable(retryAfter: 30)),
@@ -184,7 +214,8 @@ struct CoordinatorDebounceTests {
         (.httpStatus(599), .retryable(retryAfter: nil)),
         (.httpStatus(403), .nonRetryable),
         (.unauthorized, .nonRetryable),
-        (.credentials(.expired), .nonRetryable),
+        (.credentials(.expired), .credentialsExpired),
+        (.credentials(.notFound), .nonRetryable),
         (.invalidResponse, .nonRetryable),
     ])
     func mapsErrorsToOutcome(error: UsageError, expected: RefreshOutcome) {

@@ -2,10 +2,13 @@ import Observation
 
 enum RefreshFailure: Equatable, Sendable {
     case authentication
+    case tokenExpired
     case temporary
 
     init(error: UsageError) {
         switch error {
+        case .credentials(.expired):
+            self = .tokenExpired
         case .credentials, .unauthorized:
             self = .authentication
         case .httpStatus, .network, .invalidResponse:

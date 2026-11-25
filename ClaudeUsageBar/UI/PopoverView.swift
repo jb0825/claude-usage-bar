@@ -6,6 +6,8 @@ extension RefreshFailure {
         switch self {
         case .authentication:
             String(localized: "Claude Code 로그인 정보를 읽을 수 없어요. 터미널에서 `claude`로 다시 로그인해 주세요.")
+        case .tokenExpired:
+            String(localized: "로그인 토큰이 만료됐어요. 터미널에서 `claude`를 실행하면 갱신돼요.")
         case .temporary:
             String(localized: "업데이트가 지연되고 있어요. 마지막 값 표시 중.")
         }

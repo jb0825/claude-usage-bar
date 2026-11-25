@@ -21,6 +21,7 @@ enum RefreshOutcome: Equatable, Sendable {
     case success
     case retryable(retryAfter: TimeInterval?)
     case nonRetryable
+    case credentialsExpired
     case cancelled
 
     init(_ result: Result<UsageSnapshot, any Error>) {
@@ -44,6 +45,8 @@ enum RefreshOutcome: Equatable, Sendable {
             where status == Constants.API.rateLimitedStatus
             || Constants.API.serverErrorStatuses.contains(status):
             return .retryable(retryAfter: retryAfter)
+        case .credentials(.expired):
+            return .credentialsExpired
         case .credentials, .unauthorized, .httpStatus, .invalidResponse:
             return .nonRetryable
         }
@@ -64,6 +67,7 @@ struct RefreshScheduler {
     private var backoffUntil: Date?
     private var consecutiveFailures = 0
     private var needsRerun = false
+    private var hasRetriedExpiredCredentials = false
 
     init(lastAttemptAt: Date? = nil) {
         self.lastAttemptAt = lastAttemptAt
@@ -98,10 +102,23 @@ struct RefreshScheduler {
         var needsFollowUp = needsRerun
         needsRerun = false
 
+        if outcome != .credentialsExpired, outcome != .cancelled {
+            hasRetriedExpiredCredentials = false
+        }
+
         switch outcome {
         case .success, .nonRetryable:
             consecutiveFailures = 0
             backoffUntil = nil
+        case .credentialsExpired:
+            // 토큰은 Claude Code만 갱신한다. 요청 없이 키체인만 다시 읽는 재시도를 딱 한 번 예약해
+            // 갱신 신호가 토큰 갱신보다 먼저 도착한 경우를 따라잡고, 이후에는 다음 트리거를 기다린다.
+            consecutiveFailures = 0
+            backoffUntil = nil
+            if !hasRetriedExpiredCredentials {
+                hasRetriedExpiredCredentials = true
+                needsFollowUp = true
+            }
         case .retryable(let retryAfter):
             consecutiveFailures += 1
             // 실제 429 응답이 Retry-After: 0을 보냈다. 그 값만 따르면 간격이 늘지 않으므로 더 긴 쪽을 쓴다.
