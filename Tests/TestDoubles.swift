@@ -98,6 +98,38 @@ actor FakeUsageService: UsageFetching {
     }
 }
 
+actor FakeRenewer: CredentialRenewing {
+    private let succeeds: Bool
+    private let waitsForRelease: Bool
+    private var gate: CheckedContinuation<Void, Never>?
+    private(set) var renewCount = 0
+
+    init(succeeds: Bool = false, waitsForRelease: Bool = false) {
+        self.succeeds = succeeds
+        self.waitsForRelease = waitsForRelease
+    }
+
+    func renew() async -> Bool {
+        renewCount += 1
+        if waitsForRelease {
+            await withCheckedContinuation { gate = $0 }
+        }
+        return succeeds
+    }
+
+    func waitUntilStarted() async {
+        while gate == nil {
+            await Task.yield()
+        }
+    }
+
+    func release() async {
+        await waitUntilStarted()
+        gate?.resume()
+        gate = nil
+    }
+}
+
 @MainActor
 final class FakeClaudeMonitor: ClaudeAppMonitoring {
     var isClaudeRunning: Bool

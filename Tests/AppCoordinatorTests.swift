@@ -7,6 +7,7 @@ struct AppCoordinatorTests {
     @MainActor
     private struct Harness {
         let service: FakeUsageService
+        let renewer: FakeRenewer
         let store = UsageStore()
         let appMonitor: FakeClaudeMonitor
         let powerMonitor = FakePowerMonitor()
@@ -20,14 +21,17 @@ struct AppCoordinatorTests {
             results: [Result<UsageSnapshot, UsageError>],
             isClaudeRunning: Bool = true,
             waitsForRelease: Bool = false,
+            renewer: FakeRenewer = FakeRenewer(),
             cached: PersistedUsageState? = nil
         ) {
             service = FakeUsageService(results: results, waitsForRelease: waitsForRelease)
+            self.renewer = renewer
             cache = FakeUsageCache(initial: cached)
             appMonitor = FakeClaudeMonitor(isClaudeRunning: isClaudeRunning)
             let clock = clock
             coordinator = AppCoordinator(
                 service: service,
+                renewer: renewer,
                 store: store,
                 appMonitor: appMonitor,
                 powerMonitor: powerMonitor,
@@ -372,6 +376,91 @@ struct AppCoordinatorTests {
 
         #expect(harness.store.failure == .tokenExpired)
         #expect(harness.delays.activeDelays == [60])
+    }
+
+    @Test func renewedCredentialsRefreshAfterMinimumIntervalWithoutBanner() async throws {
+        let snapshot = try TestData.snapshot()
+        let harness = Harness(
+            results: [.failure(.credentials(.expired)), .success(snapshot)],
+            renewer: FakeRenewer(succeeds: true)
+        )
+
+        await harness.startAndWait()
+
+        #expect(await harness.renewer.renewCount == 1)
+        #expect(harness.store.failure == nil)
+        #expect(!harness.store.isRefreshing)
+        #expect(harness.delays.activeDelays == [60])
+
+        harness.clock.advance(by: 60)
+        harness.delays.fireActive()
+        await harness.coordinator.refreshTask?.value
+
+        #expect(harness.store.snapshot == snapshot)
+        #expect(await harness.service.fetchCount == 2)
+    }
+
+    @Test func renewalThatDoesNotHelpShowsBannerAndStops() async {
+        let harness = Harness(
+            results: Array(repeating: .failure(.credentials(.expired)), count: 2),
+            renewer: FakeRenewer(succeeds: true)
+        )
+        await harness.startAndWait()
+
+        harness.clock.advance(by: 60)
+        harness.delays.fireActive()
+        await harness.coordinator.refreshTask?.value
+
+        #expect(await harness.renewer.renewCount == 1)
+        #expect(harness.store.failure == .tokenExpired)
+        #expect(harness.delays.activeDelays.isEmpty)
+    }
+
+    @Test(arguments: [
+        (RefreshReason.poll, 1799.0, 1),
+        (.poll, 1800.0, 2),
+        (.manual, 1.0, 2),
+    ])
+    func renewalIsRateLimitedExceptManual(
+        reason: RefreshReason,
+        elapsed: TimeInterval,
+        expectedCount: Int
+    ) async {
+        let harness = Harness(
+            results: Array(repeating: .failure(.credentials(.expired)), count: 2)
+        )
+        await harness.startAndWait()
+
+        harness.clock.advance(by: elapsed)
+        await harness.coordinator.requestRefresh(reason: reason)?.value
+
+        #expect(await harness.renewer.renewCount == expectedCount)
+    }
+
+    @Test func otherFailuresDoNotRenew() async {
+        let harness = Harness(results: [.failure(.unauthorized)])
+
+        await harness.startAndWait()
+
+        #expect(await harness.renewer.renewCount == 0)
+    }
+
+    @Test func terminationDuringRenewalLeavesNoPendingRefresh() async {
+        let harness = Harness(
+            results: [.failure(.credentials(.expired))],
+            renewer: FakeRenewer(succeeds: true, waitsForRelease: true)
+        )
+        harness.coordinator.start()
+        let task = harness.coordinator.refreshTask
+        await harness.renewer.waitUntilStarted()
+
+        harness.appMonitor.send(isRunning: false)
+        await harness.renewer.release()
+        await task?.value
+
+        #expect(harness.coordinator.state == .idle)
+        #expect(harness.delays.activeDelays.isEmpty)
+        #expect(!harness.store.isRefreshing)
     }
 
     @Test func authenticationErrorIsReportedSeparately() async {

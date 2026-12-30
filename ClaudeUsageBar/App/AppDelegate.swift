@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pollingSettings = PollingSettings()
         let coordinator = AppCoordinator(
             service: service,
+            renewer: ClaudeCodeRenewer(),
             store: store,
             appMonitor: ClaudeAppWatcher(),
             powerMonitor: PowerObserver(),

@@ -14,6 +14,7 @@ final class AppCoordinator {
     )
 
     private let service: any UsageFetching
+    private let renewer: any CredentialRenewing
     private let store: UsageStore
     private let appMonitor: any ClaudeAppMonitoring
     private let powerMonitor: any PowerMonitoring
@@ -32,9 +33,11 @@ final class AppCoordinator {
     private var isAsleep = false
     private var isStarted = false
     private var refreshGeneration = 0
+    private var lastRenewalAt: Date?
 
     init(
         service: any UsageFetching,
+        renewer: any CredentialRenewing,
         store: UsageStore,
         appMonitor: any ClaudeAppMonitoring,
         powerMonitor: any PowerMonitoring,
@@ -45,6 +48,7 @@ final class AppCoordinator {
         pollInterval: TimeInterval = Constants.Polling.defaultInterval
     ) {
         self.service = service
+        self.renewer = renewer
         self.store = store
         self.appMonitor = appMonitor
         self.powerMonitor = powerMonitor
@@ -190,7 +194,7 @@ final class AppCoordinator {
         store.beginRefresh()
 
         let task = Task<Void, Never> { [weak self] in
-            await self?.performRefresh(generation: generation)
+            await self?.performRefresh(reason: reason, generation: generation)
         }
         refreshTask = task
         return task
@@ -236,7 +240,7 @@ final class AppCoordinator {
         }
     }
 
-    private func performRefresh(generation: Int) async {
+    private func performRefresh(reason: RefreshReason, generation: Int) async {
         let result: Result<UsageSnapshot, any Error>
         do {
             result = .success(try await service.fetchUsage())
@@ -246,14 +250,38 @@ final class AppCoordinator {
 
         // idle 전환이나 sleep 뒤에 도착한 응답은 현재 상태에 반영하지 않는다.
         guard generation == refreshGeneration else { return }
-        refreshTask = nil
-        apply(result)
+        var outcome = RefreshOutcome(result)
+        if outcome == .credentialsExpired, await renewCredentials(reason: reason) {
+            outcome = .credentialsRenewed
+        }
 
-        let followUp = scheduler.didFinish(RefreshOutcome(result), at: now())
+        // 갱신을 기다리는 동안에도 idle 전환이나 sleep이 일어날 수 있다.
+        guard generation == refreshGeneration else { return }
+        refreshTask = nil
+        if outcome == .credentialsRenewed {
+            // 곧 다시 조회하므로 직접 실행하라는 만료 배너를 띄우지 않는다.
+            store.cancelRefresh()
+        } else {
+            apply(result)
+        }
+
+        let followUp = scheduler.didFinish(outcome, at: now())
         persistState()
         if let followUp {
             schedulePendingRefresh(at: followUp)
         }
+    }
+
+    // 로그인 기간이 끝났거나 오프라인이면 계속 실패하므로 자동 실행 간격을 제한한다.
+    private func renewCredentials(reason: RefreshReason) async -> Bool {
+        let date = now()
+        if reason != .manual, let lastRenewalAt {
+            // 시스템 시계가 뒤로 바뀌어도 갱신이 오래 막히지 않도록 음수 간격은 허용한다.
+            let elapsed = date.timeIntervalSince(lastRenewalAt)
+            guard elapsed < 0 || elapsed >= Constants.Renewal.minimumInterval else { return false }
+        }
+        lastRenewalAt = date
+        return await renewer.renew()
     }
 
     private func apply(_ result: Result<UsageSnapshot, any Error>) {

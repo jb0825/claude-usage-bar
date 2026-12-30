@@ -22,6 +22,7 @@ enum RefreshOutcome: Equatable, Sendable {
     case retryable(retryAfter: TimeInterval?)
     case nonRetryable
     case credentialsExpired
+    case credentialsRenewed
     case cancelled
 
     init(_ result: Result<UsageSnapshot, any Error>) {
@@ -111,7 +112,7 @@ struct RefreshScheduler {
             consecutiveFailures = 0
             backoffUntil = nil
         case .credentialsExpired:
-            // 토큰은 Claude Code만 갱신한다. 요청 없이 키체인만 다시 읽는 재시도를 딱 한 번 예약해
+            // 자동 갱신을 못 했거나 실패한 경우다. 요청 없이 키체인만 다시 읽는 재시도를 딱 한 번 예약해
             // 갱신 신호가 토큰 갱신보다 먼저 도착한 경우를 따라잡고, 이후에는 다음 트리거를 기다린다.
             consecutiveFailures = 0
             backoffUntil = nil
@@ -119,6 +120,13 @@ struct RefreshScheduler {
                 hasRetriedExpiredCredentials = true
                 needsFollowUp = true
             }
+        case .credentialsRenewed:
+            // 갱신 명령도 사용량을 조회하므로 바로 이어서 호출하지 않고 최소 간격 뒤에 조회한다.
+            // 그때도 만료 상태면 같은 재시도를 반복하지 않도록 재시도 기회를 쓴 것으로 본다.
+            consecutiveFailures = 0
+            backoffUntil = nil
+            hasRetriedExpiredCredentials = true
+            needsFollowUp = true
         case .retryable(let retryAfter):
             consecutiveFailures += 1
             // 실제 429 응답이 Retry-After: 0을 보냈다. 그 값만 따르면 간격이 늘지 않으므로 더 긴 쪽을 쓴다.

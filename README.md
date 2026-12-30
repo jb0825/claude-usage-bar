@@ -45,7 +45,20 @@ open /Applications/ClaudeUsageBar.app
 
 - 앱은 이 항목을 읽기만 하고 수정하지 않습니다.
 - 토큰은 메모리에만 보관하며 디스크와 로그에 기록하지 않습니다.
-- 토큰이 만료되어도 앱이 직접 갱신하지 않습니다. Claude Code를 사용하면 갱신됩니다.
+- 토큰이 만료되면 앱이 직접 갱신하지 않고, 설치된 Claude Code를 뒤에서 잠깐 실행해 갱신을 맡깁니다.
+
+## 토큰 자동 갱신
+
+토큰이 만료됐을 때만 아래 명령을 창 없이 실행합니다. 모델을 호출하지 않으며, 약 1분 뒤 사용량이 표시됩니다.
+
+```bash
+claude -p "/usage" --safe-mode --no-session-persistence
+```
+
+- `claude`가 `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` 중 한 곳에 설치되어 있어야 합니다.
+- 자동 실행은 30분에 한 번으로 제한됩니다. **새로고침**을 누르면 바로 다시 시도합니다.
+- 갱신에 실패하면 안내 배너가 표시됩니다.
+- 로그인 기간 자체가 끝나면 터미널에서 `claude`로 다시 로그인해야 합니다. 남은 기간은 `claude auth status --text`로 확인할 수 있습니다.
 
 ## Claude Code hook 설정 (선택)
 
@@ -74,6 +87,7 @@ open /Applications/ClaudeUsageBar.app
 | Mac 깨어남 | 즉시 조회 |
 | 팝오버 열기 | 마지막 조회가 60초 이상 지났으면 조회 |
 | 새로고침 | 즉시 조회 |
+| 토큰 만료 | Claude Code로 갱신하고 60초 후 조회 |
 | 429, 5xx, 네트워크 오류 | 60초부터 최대 900초까지 간격을 늘려 재시도 |
 
 마지막 사용량과 조회 시각은 재시작 시 복원하기 위해 `UserDefaults`에 저장합니다. 토큰은 저장하지 않습니다.

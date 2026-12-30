@@ -79,6 +79,11 @@ Accept: application/json
 - 값은 JSON 문자열이다. `claudeAiOauth.accessToken`을 사용한다(`expiresAt`도 읽어 둔다. 1단계 실측: epoch 밀리초 숫자).
 - `SecItemCopyMatching`으로 읽고 **메모리에만 캐시**한다. 디스크·로그·UserDefaults에 절대 쓰지 않는다.
 - 401 수신 시: 캐시를 버리고 키체인을 **한 번만** 다시 읽어 재시도. 그래도 401이면 오류 상태로 전환하고 다음 트리거까지 대기.
+- 토큰 만료(`expiresAt` 경과) 시: 앱이 직접 갱신하지 않고 Claude Code를 실행해 갱신을 맡긴다(`ClaudeCodeRenewer`).
+  - 명령은 `claude -p "/usage" --safe-mode --no-session-persistence`로 고정한다. 실측(2026-12-30, 2.1.358): 약 1.2초, 모델 호출 0회, 최대 메모리 약 190MB.
+  - `--safe-mode`를 빼면 사용자의 hook이 실행되어 이 앱으로 갱신 신호가 되돌아온다(실측).
+  - 명령의 출력은 읽거나 기록하지 않는다. 결과는 키체인을 다시 읽어 확인한다.
+  - 만료된 토큰을 실제로 갱신하는지는 아직 실측하지 못했다(구현 당시 토큰이 유효했음). 확인되면 이 항목을 갱신한다.
 
 ### 4.4 절대 하지 말 것
 
@@ -116,6 +121,7 @@ ClaudeUsageBar/
 │  └─ Constants.swift              // 간격, 임계값, 엔드포인트 등 상수
 ├─ System/
 │  ├─ ClaudeAppWatcher.swift       // NSWorkspace 실행/종료 감지
+│  ├─ ClaudeCodeRenewer.swift      // 토큰 만료 시 Claude Code 실행
 │  ├─ HookBridge.swift             // notify_register_dispatch 래퍼
 │  ├─ LoginItemController.swift    // SMAppService 로그인 시 실행
 │  └─ PowerObserver.swift          // sleep/wake 감지
@@ -140,6 +146,7 @@ Tests/                             // 저장소 최상위. ClaudeUsageBar/ 폴�
 ├─ ResetTimeFormatterTests.swift
 ├─ CoordinatorDebounceTests.swift
 ├─ CredentialStoreTests.swift
+├─ ClaudeCodeRenewerTests.swift
 ├─ UsageServiceTests.swift
 ├─ AppCoordinatorTests.swift
 ├─ ClaudeAppWatcherTests.swift
@@ -210,7 +217,11 @@ Tests/                             // 저장소 최상위. ClaudeUsageBar/ 폴�
 - 429 / 5xx / 네트워크 오류: 지수 백오프 60s → 120s → 240s … 최대 900s. `Retry-After` 헤더가 있으면 지수 백오프와 비교해 더 긴 값을 쓴다(실측: 429에 `Retry-After: 0`이 올 수 있음).
 - 백오프가 끝나면 자동으로 1회 재시도한다. 백오프 중에는 활성화·wake 트리거도 대기하고, 수동 새로고침만 예외다.
 - 401·인증 정보 오류·기타 4xx·응답 형식 오류는 백오프하지 않고 다음 트리거까지 대기한다.
-- 예외: 키체인 토큰 만료(`expiresAt` 경과)는 요청을 보내지 않으므로, 실패 후 60초 뒤 키체인만 다시 읽는 재시도를 **한 번** 예약한다(갱신 신호가 Claude Code의 토큰 갱신보다 먼저 도착할 수 있음). 그래도 만료면 다음 트리거까지 대기하고, 성공하면 재시도 횟수를 초기화한다.
+- 키체인 토큰 만료 시 4.3의 갱신 명령을 실행한다.
+  - 자동 실행은 30분에 1회로 제한한다(수동 새로고침은 예외).
+  - 명령이 정상 종료하면 배너 없이 60초 뒤 조회한다. 명령 자체도 사용량을 조회하므로 바로 이어서 호출하지 않는다.
+  - 제한 시간은 60초다. 토큰 교체 도중 종료하면 로그아웃될 수 있으므로 idle 전환이나 sleep 때도 명령은 중단하지 않는다.
+- 갱신 명령을 실행하지 못했거나 실패한 경우: 키체인 토큰 만료(`expiresAt` 경과)는 요청을 보내지 않으므로, 실패 후 60초 뒤 키체인만 다시 읽는 재시도를 **한 번** 예약한다(갱신 신호가 Claude Code의 토큰 갱신보다 먼저 도착할 수 있음). 그래도 만료면 다음 트리거까지 대기하고, 성공하면 재시도 횟수를 초기화한다.
 - 성공 시 백오프 초기화.
 - 마지막 사용량과 조회 시각은 `UserDefaults`에 저장해 재시작 시 복원한다. 토큰은 저장하지 않고, 초기화 시각이 지난 사용량은 복원하지 않는다.
 - 요청 타임아웃 15초.

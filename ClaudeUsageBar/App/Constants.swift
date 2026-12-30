@@ -32,6 +32,21 @@ enum Constants {
         static let service = "Claude Code-credentials"
     }
 
+    enum Renewal {
+        // GUI 앱은 셸의 PATH를 물려받지 않아 Claude Code의 설치 위치를 직접 확인한다.
+        static let executablePaths = [
+            "~/.local/bin/claude",
+            "/opt/homebrew/bin/claude",
+            "/usr/local/bin/claude",
+        ]
+        static let searchPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+        // safe-mode가 없으면 사용자의 hook이 실행돼 이 앱으로 갱신 신호가 되돌아온다(실측).
+        static let arguments = ["-p", "/usage", "--safe-mode", "--no-session-persistence"]
+        static let timeout: Duration = .seconds(60)
+        static let terminationGrace: Duration = .seconds(5)
+        static let minimumInterval: TimeInterval = 1800
+    }
+
     enum Polling {
         static let defaultInterval: TimeInterval = 300
         static let minimumLeeway: TimeInterval = 30
