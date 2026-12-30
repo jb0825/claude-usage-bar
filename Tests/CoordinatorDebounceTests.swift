@@ -22,12 +22,27 @@ struct CoordinatorDebounceTests {
         #expect(scheduler.request(.hook, now: start) == .startNow)
     }
 
-    @Test(arguments: [RefreshReason.activation, .hook, .poll, .scheduled])
+    @Test(arguments: [RefreshReason.activation, .poll, .scheduled])
     func automaticTriggerInsideWindowIsTrailing(reason: RefreshReason) {
         var scheduler = schedulerAfterSuccess()
 
         #expect(scheduler.request(reason, now: date(59)) == .startAt(date(60)))
         #expect(scheduler.request(reason, now: date(60)) == .startNow)
+    }
+
+    @Test func hookWaitsLongerThanOtherTriggers() {
+        var scheduler = schedulerAfterSuccess()
+
+        #expect(scheduler.request(.hook, now: date(119)) == .startAt(date(120)))
+        #expect(scheduler.request(.hook, now: date(120)) == .startNow)
+    }
+
+    @Test func hookDuringRefreshRerunsAfterHookInterval() {
+        var scheduler = RefreshScheduler()
+        scheduler.didStart(at: start)
+
+        #expect(scheduler.request(.hook, now: date(1)) == .ignore)
+        #expect(scheduler.didFinish(.success, at: date(3)) == date(123))
     }
 
     @Test(arguments: [RefreshReason.manual, .wake])
@@ -42,7 +57,7 @@ struct CoordinatorDebounceTests {
         scheduler.didStart(at: start)
         _ = scheduler.didFinish(.nonRetryable, at: start)
 
-        #expect(scheduler.request(.hook, now: date(10)) == .startAt(date(60)))
+        #expect(scheduler.request(.poll, now: date(10)) == .startAt(date(60)))
     }
 
     @Test func manualDuringRefreshIsIgnoredWithoutRerun() {
@@ -67,7 +82,7 @@ struct CoordinatorDebounceTests {
         scheduler.didStart(at: start)
         _ = scheduler.didFinish(.success, at: date(59))
 
-        #expect(scheduler.request(.hook, now: date(62)) == .startAt(date(119)))
+        #expect(scheduler.request(.poll, now: date(62)) == .startAt(date(119)))
     }
 
     @Test func manualDuringRefreshKeepsRequestedRerun() {
@@ -77,7 +92,7 @@ struct CoordinatorDebounceTests {
         _ = scheduler.request(.hook, now: date(1))
         _ = scheduler.request(.manual, now: date(2))
 
-        #expect(scheduler.didFinish(.success, at: date(3)) == date(63))
+        #expect(scheduler.didFinish(.success, at: date(3)) == date(123))
     }
 
     @Test func popoverRefreshesOnlyWhenValueIsOld() {

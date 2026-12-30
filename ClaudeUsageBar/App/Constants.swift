@@ -20,6 +20,10 @@ enum Constants {
 
     enum Refresh {
         static let minimumInterval: TimeInterval = 60
+        // 대화 중에는 hook이 계속 오므로 최소 간격마다 조회하면 429를 받을 수 있다.
+        static let hookInterval: TimeInterval = 120
+        // 잠깐의 429나 네트워크 끊김은 재시도로 해결되므로 오래 지연됐을 때만 알린다.
+        static let staleThreshold: TimeInterval = 600
         static let backoffBase: TimeInterval = 60
         static let backoffMaximum: TimeInterval = 900
     }

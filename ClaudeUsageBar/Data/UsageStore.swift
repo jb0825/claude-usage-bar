@@ -43,8 +43,8 @@ final class UsageStore {
         isRefreshing = false
     }
 
-    // 실패해도 마지막 값은 유지해 메뉴바가 비지 않게 한다.
-    func finishRefresh(with failure: RefreshFailure) {
+    // 실패해도 마지막 값은 유지해 메뉴바가 비지 않게 한다. nil이면 사용자에게 알리지 않는다.
+    func finishRefresh(with failure: RefreshFailure?) {
         self.failure = failure
         isRefreshing = false
     }

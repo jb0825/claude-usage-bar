@@ -15,6 +15,10 @@ enum RefreshReason: String, Sendable {
         case .activation, .wake, .poll, .hook, .scheduled: true
         }
     }
+
+    fileprivate var debounceInterval: TimeInterval {
+        self == .hook ? Constants.Refresh.hookInterval : Constants.Refresh.minimumInterval
+    }
 }
 
 enum RefreshOutcome: Equatable, Sendable {
@@ -67,7 +71,7 @@ struct RefreshScheduler {
     private(set) var lastAttemptAt: Date?
     private var backoffUntil: Date?
     private var consecutiveFailures = 0
-    private var needsRerun = false
+    private var rerunInterval: TimeInterval?
     private var hasRetriedExpiredCredentials = false
 
     init(lastAttemptAt: Date? = nil) {
@@ -77,7 +81,8 @@ struct RefreshScheduler {
     mutating func request(_ reason: RefreshReason, now: Date) -> Decision {
         if isInFlight {
             if reason.requestsRerunWhileInFlight {
-                needsRerun = true
+                // 여러 트리거가 겹치면 가장 빨리 조회해야 하는 쪽에 맞춘다.
+                rerunInterval = min(rerunInterval ?? .infinity, reason.debounceInterval)
             }
             return .ignore
         }
@@ -91,7 +96,7 @@ struct RefreshScheduler {
 
     mutating func didStart(at date: Date) {
         isInFlight = true
-        needsRerun = false
+        rerunInterval = nil
         lastAttemptAt = date
     }
 
@@ -100,8 +105,8 @@ struct RefreshScheduler {
         isInFlight = false
         // 키체인 허용 대기처럼 요청이 늦게 나갈 수 있어 완료 시각부터 최소 간격을 센다.
         lastAttemptAt = date
-        var needsFollowUp = needsRerun
-        needsRerun = false
+        var followUpInterval = rerunInterval
+        rerunInterval = nil
 
         if outcome != .credentialsExpired, outcome != .cancelled {
             hasRetriedExpiredCredentials = false
@@ -118,7 +123,7 @@ struct RefreshScheduler {
             backoffUntil = nil
             if !hasRetriedExpiredCredentials {
                 hasRetriedExpiredCredentials = true
-                needsFollowUp = true
+                followUpInterval = Constants.Refresh.minimumInterval
             }
         case .credentialsRenewed:
             // 갱신 명령도 사용량을 조회하므로 바로 이어서 호출하지 않고 최소 간격 뒤에 조회한다.
@@ -126,23 +131,23 @@ struct RefreshScheduler {
             consecutiveFailures = 0
             backoffUntil = nil
             hasRetriedExpiredCredentials = true
-            needsFollowUp = true
+            followUpInterval = Constants.Refresh.minimumInterval
         case .retryable(let retryAfter):
             consecutiveFailures += 1
             // 실제 429 응답이 Retry-After: 0을 보냈다. 그 값만 따르면 간격이 늘지 않으므로 더 긴 쪽을 쓴다.
             let backoff = Self.backoffDelay(failures: consecutiveFailures)
             backoffUntil = date.addingTimeInterval(max(retryAfter ?? 0, backoff))
-            needsFollowUp = true
+            followUpInterval = Constants.Refresh.minimumInterval
         case .cancelled:
             break
         }
 
-        return needsFollowUp ? debouncedStart() : nil
+        return followUpInterval.flatMap { debouncedStart(interval: $0) }
     }
 
     mutating func cancelInFlight() {
         isInFlight = false
-        needsRerun = false
+        rerunInterval = nil
     }
 
     static func backoffDelay(failures: Int) -> TimeInterval {
@@ -157,12 +162,12 @@ struct RefreshScheduler {
         case .wake:
             return backoffUntil
         case .activation, .poll, .hook, .scheduled, .popover:
-            return debouncedStart()
+            return debouncedStart(interval: reason.debounceInterval)
         }
     }
 
-    private func debouncedStart() -> Date? {
-        let debounceEnd = lastAttemptAt?.addingTimeInterval(Constants.Refresh.minimumInterval)
+    private func debouncedStart(interval: TimeInterval) -> Date? {
+        let debounceEnd = lastAttemptAt?.addingTimeInterval(interval)
         return [debounceEnd, backoffUntil].compactMap { $0 }.max()
     }
 }

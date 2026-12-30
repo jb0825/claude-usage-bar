@@ -298,10 +298,19 @@ final class AppCoordinator {
             store.cancelRefresh()
         case .failure(let error as UsageError):
             Self.logger.info("refresh failed: \(String(describing: error), privacy: .public)")
-            store.finishRefresh(with: RefreshFailure(error: error))
+            store.finishRefresh(with: visibleFailure(RefreshFailure(error: error)))
         case .failure:
             Self.logger.info("refresh failed: unexpected error")
-            store.finishRefresh(with: .temporary)
+            store.finishRefresh(with: visibleFailure(.temporary))
         }
+    }
+
+    // 인증 문제는 사용자가 조치해야 하므로 바로 알리고, 일시적 오류는 값이 오래됐을 때만 알린다.
+    private func visibleFailure(_ failure: RefreshFailure) -> RefreshFailure? {
+        guard failure == .temporary, let fetchedAt = store.snapshot?.fetchedAt else {
+            return failure
+        }
+        let isStale = now().timeIntervalSince(fetchedAt) >= Constants.Refresh.staleThreshold
+        return isStale ? failure : nil
     }
 }

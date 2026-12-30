@@ -169,6 +169,37 @@ struct AppCoordinatorTests {
         #expect(harness.store.failure == .temporary)
     }
 
+    @Test(arguments: [
+        (UsageError.httpStatus(429), 599.0, RefreshFailure?.none),
+        (.httpStatus(429), 600.0, .temporary),
+        (.network, 599.0, nil),
+        (.unauthorized, 1.0, .authentication),
+    ])
+    func temporaryFailureIsShownOnlyWhenStale(
+        error: UsageError,
+        elapsed: TimeInterval,
+        expected: RefreshFailure?
+    ) async throws {
+        let snapshot = try TestData.snapshot(fetchedAt: FakeClock().now)
+        let harness = Harness(results: [.success(snapshot), .failure(error)])
+        await harness.startAndWait()
+
+        harness.clock.advance(by: elapsed)
+        await harness.coordinator.requestRefresh(reason: .manual)?.value
+
+        #expect(harness.store.snapshot == snapshot)
+        #expect(harness.store.failure == expected)
+        #expect(!harness.store.isRefreshing)
+    }
+
+    @Test func temporaryFailureWithoutUsageIsShownImmediately() async {
+        let harness = Harness(results: [.failure(.httpStatus(429))])
+
+        await harness.startAndWait()
+
+        #expect(harness.store.failure == .temporary)
+    }
+
     @Test func changingPollIntervalKeepsTimerRunning() async throws {
         let harness = Harness(results: [.success(try TestData.snapshot())])
         await harness.startAndWait()
@@ -279,10 +310,10 @@ struct AppCoordinatorTests {
         harness.clock.advance(by: 10)
         harness.hookMonitor.send()
 
-        #expect(harness.delays.activeDelays == [50])
+        #expect(harness.delays.activeDelays == [110])
         #expect(await harness.service.fetchCount == 1)
 
-        harness.clock.advance(by: 40)
+        harness.clock.advance(by: 100)
         harness.delays.fireActive()
         await harness.coordinator.refreshTask?.value
 
@@ -312,7 +343,7 @@ struct AppCoordinatorTests {
         await harness.service.release()
         await task?.value
 
-        #expect(harness.delays.activeDelays == [60])
+        #expect(harness.delays.activeDelays == [120])
     }
 
     @Test func retryableFailureSchedulesBackoffRetry() async throws {
